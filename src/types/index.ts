@@ -208,7 +208,7 @@ export type HouseholdSectionType = 'FIXED_COST' | 'ASSET' | 'PLANNED_EXPENSE' | 
 export type HouseholdAssetKind = 'ASSET' | 'LIABILITY';
 export type HouseholdPayer = 'JINWOO' | 'CHOYOUNG' | 'FAMILY';
 export type HouseholdAccount = 'UTILITY_ACCOUNT' | 'JINWOO_ACCOUNT' | 'LIVING_ACCOUNT' | 'OTHER';
-export type HouseholdAutoDebitSource = 'SHINHAN_BANK' | 'WOORI_BANK' | 'CHOYOUNG_ACCOUNT' | 'HYUNDAI_CARD' | 'KB_CARD' | 'OTHER';
+export type HouseholdAutoDebitSource = 'SHINHAN_BANK' | 'WOORI_BANK' | 'KB_BANK' | 'CHOYOUNG_ACCOUNT' | 'HYUNDAI_CARD' | 'KB_CARD' | 'OTHER';
 export type HouseholdHistoryAction = 'CREATE' | 'UPDATE' | 'DELETE' | 'RESTORE';
 
 export interface HouseholdIncome {

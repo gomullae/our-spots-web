@@ -36,6 +36,7 @@ export const HOUSEHOLD_ACCOUNTS: HouseholdAccount[] = ['UTILITY_ACCOUNT', 'JINWO
 export const HOUSEHOLD_AUTO_DEBIT_LABELS: Record<HouseholdAutoDebitSource, string> = {
   SHINHAN_BANK: '신한은행',
   WOORI_BANK: '우리은행',
+  KB_BANK: '국민은행',
   CHOYOUNG_ACCOUNT: '초영통장',
   HYUNDAI_CARD: '현대카드',
   KB_CARD: '국민카드',
@@ -44,6 +45,7 @@ export const HOUSEHOLD_AUTO_DEBIT_LABELS: Record<HouseholdAutoDebitSource, strin
 export const HOUSEHOLD_AUTO_DEBIT_SOURCES: HouseholdAutoDebitSource[] = [
   'SHINHAN_BANK',
   'WOORI_BANK',
+  'KB_BANK',
   'CHOYOUNG_ACCOUNT',
   'HYUNDAI_CARD',
   'KB_CARD',
