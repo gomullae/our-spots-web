@@ -24,7 +24,7 @@ export default function AboutModal({ isOpen, onClose }: AboutModalProps) {
           <div className="px-5 pt-5 pb-4">
             <h2
               className="text-base font-semibold text-gray-900 mb-3"
-              style={{ fontFamily: 'var(--font-noto-serif-kr), serif' }}
+              style={{ fontFamily: 'serif' }}
             >
               About This Project
             </h2>
