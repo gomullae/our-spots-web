@@ -34,6 +34,7 @@ export const EXPENSE_CATEGORY_BADGE_COLORS: Record<ExpenseCategory, string> = {
 const WEEKLY_BUDGET_SCHEDULE: { from: string; amount: number }[] = [
   { from: '0000-01-01', amount: 420000 },
   { from: '2026-10-26', amount: 350000 },
+  { from: '2026-11-30', amount: 320000 },
 ];
 
 export function getWeeklyBudget(weekStart: string): number {
