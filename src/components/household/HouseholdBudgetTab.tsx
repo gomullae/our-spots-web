@@ -96,9 +96,9 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
     const totalFixedCost = fixedCostGroups.reduce((sum, g) => sum + g.total, 0);
     const balance = totalIncome - totalFixedCost;
 
-    // 자산도 동일한 패턴 — assetKind(ASSET/LIABILITY)로 그룹핑
+    // 자산도 동일한 패턴 — assetKind(ASSET/LIABILITY)로 그룹핑. 자본/부채 각각 금액 큰 순(같으면 등록순)
     const assetGroups = (['ASSET', 'LIABILITY'] as const).map((kind) => {
-      const groupItems = [...items.filter((i) => i.sectionType === 'ASSET' && i.assetKind === kind)].sort((a, b) => a.id - b.id);
+      const groupItems = [...items.filter((i) => i.sectionType === 'ASSET' && i.assetKind === kind)].sort((a, b) => b.amount - a.amount || a.id - b.id);
       const total = groupItems.reduce((sum, i) => sum + i.amount, 0);
       return { kind, items: groupItems, total };
     });
