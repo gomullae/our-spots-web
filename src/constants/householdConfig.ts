@@ -1,4 +1,4 @@
-import { HouseholdAccount, HouseholdAssetKind, HouseholdAutoDebitSource, HouseholdPayer, HouseholdSectionType } from '@/types';
+import { HouseholdAccount, HouseholdAssetKind, HouseholdAutoDebitSource, HouseholdHoldingKind, HouseholdPayer, HouseholdSectionType } from '@/types';
 
 export const HOUSEHOLD_SECTION_LABELS: Record<HouseholdSectionType, string> = {
   FIXED_COST: '고정비',
@@ -55,3 +55,15 @@ export const HOUSEHOLD_AUTO_DEBIT_SOURCES: HouseholdAutoDebitSource[] = [
 // 카드 좌측 보더 + 금액 텍스트 색 — 가계부 이력 탭의 카테고리 색 관례를 참고해 새 톤으로 지정
 export const HOUSEHOLD_ASSET_ACCENT = { border: 'border-blue-400', text: 'text-blue-600', bg: 'bg-blue-50' };
 export const HOUSEHOLD_LIABILITY_ACCENT = { border: 'border-red-400', text: 'text-red-600', bg: 'bg-red-50' };
+
+// 투자 현황 — 종목(STOCK)과 증권 계좌의 현금 대기자금(CASH, 예수금)
+export const HOUSEHOLD_HOLDING_KIND_LABELS: Record<HouseholdHoldingKind, string> = {
+  STOCK: '종목',
+  CASH: '예수금(대기자금)',
+};
+
+// 자산 현황에 자동 합산돼서 들어가는 줄의 항목명(대상자별 계좌 총액 = 종목 평가금액 + 예수금) —
+// 용어를 바꾸고 싶으면 이 함수 한 곳만 고치면 됨
+export function holdingAccountAssetLabel(ownerLabel: string): string {
+  return `${ownerLabel} 증권 계좌`;
+}

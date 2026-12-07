@@ -21,9 +21,11 @@ const BACKUP_TABLE_OPTIONS: BackupTable[] = [
   'HOUSEHOLD_INCOMES',
   'HOUSEHOLD_BUDGET_ITEMS',
   'HOUSEHOLD_HISTORY',
+  'HOUSEHOLD_HOLDINGS',
+  'HOUSEHOLD_HOLDING_HISTORY',
 ];
 
-// "전체"는 실제 백엔드 테이블이 아니라 프론트에서만 쓰는 선택지 — 고르면 위 9개 테이블을 순차적으로
+// "전체"는 실제 백엔드 테이블이 아니라 프론트에서만 쓰는 선택지 — 고르면 위 테이블들을 순차적으로
 // 하나씩 다운로드(백엔드에 table=ALL 같은 통합 엔드포인트를 새로 만들지 않고, 이미 있는 단건 다운로드
 // API를 반복 호출하는 방식). 동시에 여러 개를 한꺼번에 트리거하면 브라우저가 "여러 파일 다운로드" 차단
 // 경고를 띄울 수 있어서, await로 하나씩 순서대로 받게 함(그래서 "일괄"이 아니라 "순차적으로")

@@ -4,11 +4,11 @@ import { useEffect, useState } from 'react';
 import { CloseIcon } from '@/components/icons';
 import { useEscapeKey } from '@/hooks/useEscapeKey';
 import { householdBudgetApi } from '@/services/api';
-import { HouseholdHistoryAction, HouseholdHistoryEntry } from '@/types';
+import { HouseholdHistoryAction } from '@/types';
 import { formatAmount } from '@/utils/expenseFormat';
 
 interface HouseholdHistoryModalProps {
-  kind: 'income' | 'item';
+  kind: 'income' | 'item' | 'holding';
   id: number;
   label: string;
   onClose: () => void;
@@ -33,16 +33,40 @@ function formatDateTime(dateStr: string) {
   return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-// 항목 하나(수입 또는 예산 항목)의 변경 이력 타임라인 — household_history 테이블 조회 결과를 그대로 보여줌
+// 화면에 그리는 한 줄 — 수입/예산 항목(household_history)과 투자 현황(household_holding_history)은 컬럼이
+// 달라서 조회 결과를 이 모양으로 맞춰서 한 목록으로 그림. detail은 금액 아래 보조 줄(투자 이력의 원금/매수일)
+interface HistoryRow {
+  id: number;
+  action: HouseholdHistoryAction;
+  amount: number;
+  detail?: string;
+  createdAt: string;
+}
+
+async function fetchRows(kind: HouseholdHistoryModalProps['kind'], id: number): Promise<HistoryRow[]> {
+  if (kind === 'holding') {
+    const entries = await householdBudgetApi.getHoldingHistory(id);
+    return entries.map((e) => ({
+      id: e.id,
+      action: e.action,
+      amount: e.evaluation,
+      detail: e.kind === 'STOCK' ? `원금 ${formatAmount(e.principal ?? 0)}${e.purchaseDate ? ` · 매수일 ${e.purchaseDate.replace(/-/g, '.')}` : ''}` : undefined,
+      createdAt: e.createdAt,
+    }));
+  }
+  const entries = kind === 'income' ? await householdBudgetApi.getIncomeHistory(id) : await householdBudgetApi.getItemHistory(id);
+  return entries.map((e) => ({ id: e.id, action: e.action, amount: e.amount, createdAt: e.createdAt }));
+}
+
+// 항목 하나(수입/예산 항목/투자 종목)의 변경 이력 타임라인 — 이력 테이블 조회 결과를 그대로 보여줌
 export default function HouseholdHistoryModal({ kind, id, label, onClose }: HouseholdHistoryModalProps) {
-  const [entries, setEntries] = useState<HouseholdHistoryEntry[]>([]);
+  const [entries, setEntries] = useState<HistoryRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   useEscapeKey(onClose);
 
   useEffect(() => {
-    const fetcher = kind === 'income' ? householdBudgetApi.getIncomeHistory : householdBudgetApi.getItemHistory;
-    fetcher(id)
+    fetchRows(kind, id)
       .then(setEntries)
       .catch((err) => setError(err instanceof Error ? err.message : '이력을 불러오지 못했습니다'))
       .finally(() => setIsLoading(false));
@@ -80,6 +104,7 @@ export default function HouseholdHistoryModal({ kind, id, label, onClose }: Hous
                   </span>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium">{formatAmount(entry.amount)}</p>
+                    {entry.detail && <p className="text-[11px] text-gray-500">{entry.detail}</p>}
                     <p className="text-[11px] text-gray-400">{formatDateTime(entry.createdAt)}</p>
                   </div>
                 </li>

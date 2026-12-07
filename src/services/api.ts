@@ -1,4 +1,4 @@
-import { ApiResponse, BackupPeriod, BackupTable, ExpenseMeta, ExpenseRecord, ExpenseRecordPayload, HouseholdBudgetItem, HouseholdBudgetItemPayload, HouseholdBudgetMeta, HouseholdBudgetOverview, HouseholdHistoryEntry, HouseholdIncome, HouseholdIncomePayload, Marker, PageResponse, Photo, PhotoAdminEntry, PhotoEntityType, PhotoPresignResponse, Place, PlaceDetail, PlaceRecentSortBy, PlaceType, ScheduleEvent, ScheduleEventPayload, ScheduleMemo, ScheduleMeta, TableData, WeightMeta, WeightRecord, WeightRecordUpsertPayload } from '@/types';
+import { ApiResponse, BackupPeriod, BackupTable, ExpenseMeta, ExpenseRecord, ExpenseRecordPayload, HouseholdBudgetItem, HouseholdBudgetItemPayload, HouseholdBudgetMeta, HouseholdBudgetOverview, HouseholdHistoryEntry, HouseholdHolding, HouseholdHoldingHistoryEntry, HouseholdHoldingPayload, HouseholdIncome, HouseholdIncomePayload, Marker, PageResponse, Photo, PhotoAdminEntry, PhotoEntityType, PhotoPresignResponse, Place, PlaceDetail, PlaceRecentSortBy, PlaceType, ScheduleEvent, ScheduleEventPayload, ScheduleMemo, ScheduleMeta, TableData, WeightMeta, WeightRecord, WeightRecordUpsertPayload } from '@/types';
 import { clearExpenseCache } from '@/utils/expenseCache';
 import { clearHouseholdCache } from '@/utils/householdCache';
 import { clearScheduleCache } from '@/utils/scheduleCache';
@@ -500,5 +500,37 @@ export const householdBudgetApi = {
 
   getItemHistory: (id: number) => {
     return fetchApi<HouseholdHistoryEntry[]>(`/household-budget/items/${id}/history`);
+  },
+
+  // ===== 투자 현황(증권 계좌 종목/예수금) =====
+  createHolding: (payload: HouseholdHoldingPayload) => {
+    return fetchApi<HouseholdHolding>('/household-budget/holdings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateHolding: (id: number, payload: HouseholdHoldingPayload) => {
+    return fetchApi<HouseholdHolding>(`/household-budget/holdings/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteHolding: (id: number) => {
+    return fetchApi<void>(`/household-budget/holdings/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  getHoldingHistory: (id: number) => {
+    return fetchApi<HouseholdHoldingHistoryEntry[]>(`/household-budget/holdings/${id}/history`);
+  },
+
+  // 가계부 주간 정산처럼 관리자가 직접 눌렀을 때만 텔레그램(가계부 그룹)으로 투자 현황 요약 전송
+  sendHoldingSummary: () => {
+    return fetchApi<void>('/household-budget/holdings/send-summary', {
+      method: 'POST',
+    });
   },
 };

@@ -4,14 +4,30 @@ import { useMemo, useState } from 'react';
 import HouseholdIncomeForm from './HouseholdIncomeForm';
 import HouseholdItemForm from './HouseholdItemForm';
 import HouseholdHistoryModal from './HouseholdHistoryModal';
+import HouseholdHoldingForm from './HouseholdHoldingForm';
 import { Toast } from '@/hooks/useToast';
 import { useCachedFetch } from '@/hooks/useCachedFetch';
 import { householdBudgetApi } from '@/services/api';
-import { HouseholdBudgetItem, HouseholdBudgetItemPayload, HouseholdBudgetOverview, HouseholdIncome, HouseholdIncomePayload, HouseholdSectionType } from '@/types';
-import { HOUSEHOLD_ACCOUNT_LABELS, HOUSEHOLD_ASSET_KIND_LABELS, HOUSEHOLD_AUTO_DEBIT_LABELS, HOUSEHOLD_PAYER_LABELS } from '@/constants/householdConfig';
+import { HouseholdAssetKind, HouseholdBudgetItem, HouseholdBudgetItemPayload, HouseholdBudgetOverview, HouseholdHolding, HouseholdHoldingPayload, HouseholdIncome, HouseholdIncomePayload, HouseholdPayer, HouseholdSectionType } from '@/types';
+import { HOUSEHOLD_ACCOUNT_LABELS, HOUSEHOLD_ASSET_KIND_LABELS, HOUSEHOLD_AUTO_DEBIT_LABELS, HOUSEHOLD_PAYER_LABELS, holdingAccountAssetLabel } from '@/constants/householdConfig';
 import { formatAmount, formatAmountAsDeduction } from '@/utils/expenseFormat';
 import { isSameHouseholdMeta, readHouseholdCache, writeHouseholdCache } from '@/utils/householdCache';
 import { groupByFirstOccurrence, rankByFirstOccurrence } from '@/utils/groupByFirstOccurrence';
+import {
+  formatDotDate,
+  formatMonthDayDot,
+  formatRatePercent,
+  formatSignedAmount,
+  groupHoldingsByOwner,
+  holdingDays,
+  holdingDisplayName,
+  isStaleHolding,
+  profitColorClass,
+  stockProfit,
+  stockRatePercent,
+  totalHoldings,
+} from '@/utils/holdingStats';
+import { todayString } from '@/utils/weightDate';
 
 interface HouseholdBudgetTabProps {
   showToast: (message: string, type?: Toast['type']) => void;
@@ -20,7 +36,22 @@ interface HouseholdBudgetTabProps {
 
 type ItemFormState = { mode: 'new'; sectionType: HouseholdSectionType } | HouseholdBudgetItem;
 type IncomeFormState = 'new' | HouseholdIncome;
-type HistoryTarget = { kind: 'income' | 'item'; id: number; label: string };
+type HistoryTarget = { kind: 'income' | 'item' | 'holding'; id: number; label: string };
+type HoldingFormState = 'new' | HouseholdHolding;
+
+// 자산 현황 표의 한 줄 — 직접 입력한 자산/부채 항목(item)과, 투자 현황에서 자동 합산해 만든 "증권 계좌" 줄(item 없음)을
+// 같은 모양으로 다루기 위한 중간 표현. 자동 합산 줄은 DB에 저장되지 않고 화면에서만 계산됨
+interface AssetRow {
+  key: string;
+  assetKind: HouseholdAssetKind;
+  label: string;
+  amount: number;
+  payer?: HouseholdPayer;
+  vendor?: string;
+  memo?: string;
+  item?: HouseholdBudgetItem;
+  isAuto?: boolean;
+}
 
 // 고정비 계좌 소계 내부 정렬: 1차 자동이체(autoDebitBank) 값별로 묶고(그룹 등장 순서는 그 값이 처음
 // 나타난 항목의 id 기준 — 데이터 등록순). 자동이체가 없는 그룹은 2차로 금액 내림차순, 있는 그룹은 2차로
@@ -40,7 +71,8 @@ function sortByAutoDebitAndDebitDay(groupItems: HouseholdBudgetItem[]): Househol
   });
 }
 
-const EMPTY_OVERVIEW: HouseholdBudgetOverview = { incomes: [], items: [] };
+const EMPTY_HOLDINGS: HouseholdHolding[] = [];
+const EMPTY_OVERVIEW: HouseholdBudgetOverview = { incomes: [], items: [], holdings: EMPTY_HOLDINGS };
 
 // "Our Budget" 4번째 탭 "가계 현황" — 원본 스프레드시트("하민이 가족 가계부")의 표 양식과 섹션 순서를 그대로 재현:
 // 요약 → 고정비 → 자산 현황 → 지출예정액 → 구독료. 각 표는 LogHistoryTab의 표 스타일(overflow-x-auto +
@@ -61,10 +93,14 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
     onError: (message) => showToast(message, 'error'),
   });
   const { incomes, items } = overview;
+  // 투자 현황 도입 전 localStorage 캐시에는 holdings가 없을 수 있음
+  const holdings = overview.holdings ?? EMPTY_HOLDINGS;
 
   const [incomeForm, setIncomeForm] = useState<IncomeFormState | null>(null);
   const [itemForm, setItemForm] = useState<ItemFormState | null>(null);
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null);
+  const [holdingForm, setHoldingForm] = useState<HoldingFormState | null>(null);
+  const [isSendingSummary, setIsSendingSummary] = useState(false);
 
   // ===== 계산 ===== 폼 열기/닫기 등 items/incomes와 무관한 리렌더에서는 다시 계산하지 않도록 useMemo로 묶음
   const {
@@ -73,6 +109,8 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
     balance,
     assetGroups,
     netWorth,
+    holdingGroups,
+    holdingTotals,
     plannedItems,
     subscriptionItems,
   } = useMemo(() => {
@@ -96,11 +134,32 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
     const totalFixedCost = fixedCostGroups.reduce((sum, g) => sum + g.total, 0);
     const balance = totalIncome - totalFixedCost;
 
-    // 자산도 동일한 패턴 — assetKind(ASSET/LIABILITY)로 그룹핑. 자본/부채 각각 금액 큰 순(같으면 등록순)
+    // 투자 현황(종목+예수금)을 대상자별로 묶음 — 아래 자산 현황의 "증권 계좌" 자동 합산 줄과 투자 현황 표가 같이 씀
+    const holdingGroups = groupHoldingsByOwner(holdings);
+    const holdingTotals = totalHoldings(holdings);
+
+    // 자산 현황의 대상자별 "증권 계좌" 줄 = 투자 현황의 계좌 총액(종목 평가금액 + 예수금) 자동 합산 — 같은 돈을 자산 현황과
+    // 투자 현황에 따로 입력하면 이중 집계되므로, 투자 현황이 유일한 입력처고 이 줄은 계산 결과만 보여줌
+    const holdingAssetRows: AssetRow[] = holdingGroups.map((g) => ({
+      key: `holding-${g.owner}`,
+      assetKind: 'ASSET',
+      label: holdingAccountAssetLabel(HOUSEHOLD_PAYER_LABELS[g.owner]),
+      amount: g.totals.accountTotal,
+      payer: g.owner,
+      vendor: [...new Set([...g.stocks, ...g.cash].map((h) => h.broker).filter((b): b is string => !!b))].join(', ') || undefined,
+      isAuto: true,
+    }));
+
+    // 자산도 동일한 패턴 — assetKind(ASSET/LIABILITY)로 그룹핑. 자본/부채 각각 금액 큰 순(같으면 등록순, 자동 합산 줄은 뒤)
     const assetGroups = (['ASSET', 'LIABILITY'] as const).map((kind) => {
-      const groupItems = [...items.filter((i) => i.sectionType === 'ASSET' && i.assetKind === kind)].sort((a, b) => b.amount - a.amount || a.id - b.id);
-      const total = groupItems.reduce((sum, i) => sum + i.amount, 0);
-      return { kind, items: groupItems, total };
+      const manualRows: AssetRow[] = items
+        .filter((i) => i.sectionType === 'ASSET' && i.assetKind === kind)
+        .map((item) => ({ key: `item-${item.id}`, assetKind: kind, label: item.label, amount: item.amount, payer: item.payer, vendor: item.vendor, memo: item.memo, item }));
+      const rows = [...manualRows, ...(kind === 'ASSET' ? holdingAssetRows : [])].sort(
+        (a, b) => b.amount - a.amount || (a.item?.id ?? Number.MAX_SAFE_INTEGER) - (b.item?.id ?? Number.MAX_SAFE_INTEGER)
+      );
+      const total = rows.reduce((sum, r) => sum + r.amount, 0);
+      return { kind, rows, total };
     });
     const totalAssets = assetGroups.find((g) => g.kind === 'ASSET')?.total ?? 0;
     const totalLiabilities = assetGroups.find((g) => g.kind === 'LIABILITY')?.total ?? 0;
@@ -123,8 +182,8 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
       return b.amount - a.amount || a.id - b.id;
     });
 
-    return { fixedCostGroups, totalFixedCost, balance, assetGroups, netWorth, plannedItems, subscriptionItems };
-  }, [incomes, items]);
+    return { fixedCostGroups, totalFixedCost, balance, assetGroups, netWorth, holdingGroups, holdingTotals, plannedItems, subscriptionItems };
+  }, [incomes, items, holdings]);
 
   // ===== 수입 CRUD ===== (저장/삭제 성공 후엔 로컬 patch 대신 fetchAll()로 서버에서 통째로 다시 받아옴)
   const handleCreateIncome = async (data: HouseholdIncomePayload) => {
@@ -180,7 +239,54 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
     }, true);
   };
 
+  // ===== 투자 현황 CRUD =====
+  const handleCreateHolding = async (data: HouseholdHoldingPayload) => {
+    await householdBudgetApi.createHolding(data);
+    fetchAll();
+    showToast('등록했습니다', 'success');
+  };
+
+  const handleUpdateHolding = async (data: HouseholdHoldingPayload) => {
+    if (!holdingForm || holdingForm === 'new') return;
+    await householdBudgetApi.updateHolding(holdingForm.id, data);
+    fetchAll();
+    showToast('수정했습니다', 'success');
+  };
+
+  const handleDeleteHolding = (holding: HouseholdHolding) => {
+    showConfirm(`"${holdingDisplayName(holding)}"을(를) 삭제하시겠습니까?`, async () => {
+      try {
+        await householdBudgetApi.deleteHolding(holding.id);
+        fetchAll();
+        setHoldingForm(null);
+        showToast('삭제했습니다', 'success');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '삭제에 실패했습니다', 'error');
+      }
+    }, true);
+  };
+
+  // 가계부 "정산 보내기"처럼 업데이트를 다 끝낸 뒤 한 번만 누르는 수동 전송(수정할 때마다 자동으로 보내지 않음)
+  const handleSendSummary = async () => {
+    if (holdings.length === 0) {
+      showToast('보낼 투자 현황이 없습니다', 'error');
+      return;
+    }
+    setIsSendingSummary(true);
+    try {
+      await householdBudgetApi.sendHoldingSummary();
+      showToast('텔레그램으로 전송했습니다', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '전송에 실패했습니다', 'error');
+    } finally {
+      setIsSendingSummary(false);
+    }
+  };
+
   if (isLoading) return <p className="text-sm text-gray-400 text-center py-10">불러오는 중...</p>;
+
+  // 보유일/갱신일 경과 계산 기준(렌더마다 한 번)
+  const today = todayString();
 
   // TS가 'mode' in 체크로 알아서 HouseholdBudgetItem으로 좁혀줘서 'as HouseholdBudgetItem' 캐스팅 없이 씀
   const editItem = itemForm && !('mode' in itemForm) ? itemForm : null;
@@ -272,7 +378,7 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
           <Td className={`text-right ${netWorth >= 0 ? 'text-blue-600' : 'text-red-600'}`}>{formatAmount(netWorth)}</Td>
           <Td colSpan={3}></Td>
         </tr>
-        {assetGroups.flatMap(({ kind, items: groupItems, total }) => [
+        {assetGroups.flatMap(({ kind, rows, total }) => [
           <tr key={`${kind}-header`} className="bg-gray-100 font-medium border-t-2 border-gray-200">
             <Td colSpan={2}>{kind === 'ASSET' ? '자본 계' : '부채 계'}</Td>
             <Td className={`text-right ${kind === 'LIABILITY' ? 'text-gray-500' : ''}`}>
@@ -280,22 +386,141 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
             </Td>
             <Td colSpan={3}></Td>
           </tr>,
-          ...groupItems.map((item) => (
+          ...rows.map((row) => (
             <ItemRow
-              key={item.id}
+              key={row.key}
               cells={[
-                item.assetKind ? HOUSEHOLD_ASSET_KIND_LABELS[item.assetKind] : '',
-                item.label,
-                <span key="amount" className="block text-right">{formatAmount(item.amount)}</span>,
-                item.payer ? HOUSEHOLD_PAYER_LABELS[item.payer] : '',
-                item.vendor || '',
+                HOUSEHOLD_ASSET_KIND_LABELS[row.assetKind],
+                row.isAuto ? (
+                  <span key="label">
+                    {row.label}
+                    <span className="ml-1 text-[9px] text-gray-500 bg-gray-100 rounded-full px-1.5 py-0.5">투자 현황 합산</span>
+                  </span>
+                ) : (
+                  row.label
+                ),
+                <span key="amount" className="block text-right">{formatAmount(row.amount)}</span>,
+                row.payer ? HOUSEHOLD_PAYER_LABELS[row.payer] : '',
+                row.vendor || '',
               ]}
-              memo={item.memo}
-              onClick={() => setItemForm(item)}
+              memo={row.memo}
+              onClick={row.item ? () => setItemForm(row.item!) : undefined}
             />
           )),
         ])}
       </Table>
+
+      <SectionHeader
+        title="투자 현황"
+        onAdd={() => setHoldingForm('new')}
+        addLabel="+ 종목/예수금 추가"
+        extra={
+          <button
+            onClick={handleSendSummary}
+            disabled={isSendingSummary}
+            className="px-2.5 py-1 rounded-lg bg-gray-900 text-white text-[11px] font-medium hover:bg-gray-800 disabled:opacity-50 transition-colors"
+          >
+            {isSendingSummary ? '전송 중...' : '텔레그램 보내기'}
+          </button>
+        }
+      />
+      <Table headers={['종목', '투자원금', '평가금액', '손익', '수익률', '증권사', '매수일', '보유일', '갱신일', '비고']}>
+        {holdingGroups.length === 0 ? (
+          <tr>
+            <Td colSpan={10} className="text-center text-gray-400 py-4">종목이나 예수금을 추가해 주세요</Td>
+          </tr>
+        ) : (
+          <>
+            <tr className="bg-blue-50 font-medium">
+              <Td>전체 계좌 총액</Td>
+              <Td></Td>
+              <Td className="text-right">{formatAmount(holdingTotals.accountTotal)}</Td>
+              <Td colSpan={7}></Td>
+            </tr>
+            <tr className="bg-gray-50 text-gray-500">
+              <Td className="pl-4">└ 투자 합계 (종목)</Td>
+              <Td className="text-right">{formatAmount(holdingTotals.principal)}</Td>
+              <Td className="text-right">{formatAmount(holdingTotals.stockEvaluation)}</Td>
+              <Td className={`text-right ${profitColorClass(holdingTotals.profit)}`}>{formatSignedAmount(holdingTotals.profit)}</Td>
+              <Td className={`text-right ${profitColorClass(holdingTotals.profit)}`}>{formatRatePercent(holdingTotals.ratePercent)}</Td>
+              <Td colSpan={5}></Td>
+            </tr>
+            <tr className="bg-gray-50 text-gray-500">
+              <Td className="pl-4">└ 예수금 합계</Td>
+              <Td></Td>
+              <Td className="text-right">{formatAmount(holdingTotals.cashTotal)}</Td>
+              <Td colSpan={7}></Td>
+            </tr>
+            {holdingGroups.flatMap((group) => [
+              <tr key={`${group.owner}-header`} className="bg-gray-100 font-medium border-t-2 border-gray-200">
+                <Td>{HOUSEHOLD_PAYER_LABELS[group.owner]} 계좌 총액</Td>
+                <Td></Td>
+                <Td className="text-right">{formatAmount(group.totals.accountTotal)}</Td>
+                <Td colSpan={7}></Td>
+              </tr>,
+              ...group.stocks.map((stock) => {
+                const profit = stockProfit(stock);
+                const days = holdingDays(stock.purchaseDate, today);
+                return (
+                  <ItemRow
+                    key={stock.id}
+                    cells={[
+                      stock.name,
+                      <span key="principal" className="block text-right">{formatAmount(stock.principal ?? 0)}</span>,
+                      <span key="evaluation" className="block text-right">{formatAmount(stock.evaluation)}</span>,
+                      <span key="profit" className={`block text-right ${profitColorClass(profit)}`}>{formatSignedAmount(profit)}</span>,
+                      <span key="rate" className={`block text-right ${profitColorClass(profit)}`}>{formatRatePercent(stockRatePercent(stock))}</span>,
+                      stock.broker || '',
+                      stock.purchaseDate ? formatDotDate(stock.purchaseDate) : '-',
+                      <span key="days" className="block text-right">{days !== null ? `${days.toLocaleString('ko-KR')}일` : '-'}</span>,
+                      <UpdatedAtCell key="updated" priceUpdatedAt={stock.priceUpdatedAt} today={today} />,
+                    ]}
+                    memo={stock.memo}
+                    onClick={() => setHoldingForm(stock)}
+                  />
+                );
+              }),
+              ...(group.stocks.length > 0
+                ? [
+                    <tr key={`${group.owner}-stock-subtotal`} className="bg-gray-50 text-gray-500">
+                      <Td className="pl-4">└ 투자 소계</Td>
+                      <Td className="text-right">{formatAmount(group.totals.principal)}</Td>
+                      <Td className="text-right">{formatAmount(group.totals.stockEvaluation)}</Td>
+                      <Td className={`text-right ${profitColorClass(group.totals.profit)}`}>{formatSignedAmount(group.totals.profit)}</Td>
+                      <Td className={`text-right ${profitColorClass(group.totals.profit)}`}>{formatRatePercent(group.totals.ratePercent)}</Td>
+                      <Td colSpan={5}></Td>
+                    </tr>,
+                  ]
+                : []),
+              ...group.cash.map((cash) => (
+                <ItemRow
+                  key={cash.id}
+                  rowClassName="bg-amber-50"
+                  cells={[
+                    <span key="label">
+                      {holdingDisplayName(cash)}
+                      <span className="ml-1 text-[9px] text-amber-800 bg-amber-100 rounded-full px-1.5 py-0.5">대기자금</span>
+                    </span>,
+                    '',
+                    <span key="evaluation" className="block text-right">{formatAmount(cash.evaluation)}</span>,
+                    '',
+                    '',
+                    cash.broker || '',
+                    '',
+                    '',
+                    <UpdatedAtCell key="updated" priceUpdatedAt={cash.priceUpdatedAt} today={today} />,
+                  ]}
+                  memo={cash.memo}
+                  onClick={() => setHoldingForm(cash)}
+                />
+              )),
+            ])}
+          </>
+        )}
+      </Table>
+      <p className="text-[11px] text-gray-400 -mt-3 px-0.5 leading-relaxed">
+        손익·수익률은 종목만 계산하고 예수금은 계좌 총액에만 포함돼요. 자산 현황의 &ldquo;증권 계좌&rdquo; 줄은 이 표의 계좌 총액이 자동으로 들어가요.
+      </p>
 
       <SectionHeader
         title="지출예정액"
@@ -372,6 +597,29 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
         />
       )}
 
+      {holdingForm && (
+        <HouseholdHoldingForm
+          isEditMode={holdingForm !== 'new'}
+          initialKind={holdingForm !== 'new' ? holdingForm.kind : undefined}
+          initialOwner={holdingForm !== 'new' ? holdingForm.owner : undefined}
+          initialName={holdingForm !== 'new' && holdingForm.kind === 'STOCK' ? holdingForm.name : undefined}
+          initialBroker={holdingForm !== 'new' ? holdingForm.broker : undefined}
+          initialPrincipal={holdingForm !== 'new' ? holdingForm.principal : undefined}
+          initialEvaluation={holdingForm !== 'new' ? holdingForm.evaluation : undefined}
+          initialPurchaseDate={holdingForm !== 'new' ? holdingForm.purchaseDate : undefined}
+          initialMemo={holdingForm !== 'new' ? holdingForm.memo : undefined}
+          priceUpdatedAt={holdingForm !== 'new' ? holdingForm.priceUpdatedAt : undefined}
+          onSubmit={holdingForm === 'new' ? handleCreateHolding : handleUpdateHolding}
+          onClose={() => setHoldingForm(null)}
+          onDelete={holdingForm !== 'new' ? () => handleDeleteHolding(holdingForm) : undefined}
+          onHistory={
+            holdingForm !== 'new'
+              ? () => setHistoryTarget({ kind: 'holding', id: holdingForm.id, label: holdingDisplayName(holdingForm) })
+              : undefined
+          }
+        />
+      )}
+
       {historyTarget && (
         <HouseholdHistoryModal
           kind={historyTarget.kind}
@@ -384,16 +632,22 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
   );
 }
 
-function SectionHeader({ title, onAdd, addLabel }: { title: string; onAdd: () => void; addLabel: string }) {
+function SectionHeader({ title, onAdd, addLabel, extra }: { title: string; onAdd: () => void; addLabel: string; extra?: React.ReactNode }) {
   return (
     <div className="flex items-center justify-between">
       <h3 className="text-sm font-bold">{title}</h3>
-      <button onClick={onAdd} className="text-xs font-medium text-blue-600 hover:text-blue-700">
-        {addLabel}
-      </button>
+      <div className="flex items-center gap-3">
+        {extra}
+        <button onClick={onAdd} className="text-xs font-medium text-blue-600 hover:text-blue-700">
+          {addLabel}
+        </button>
+      </div>
     </div>
   );
 }
+
+// 숫자가 들어가는 열의 헤더는 값과 같은 세로선에 맞게 우측 정렬
+const RIGHT_ALIGNED_HEADERS = new Set(['금액', '투자원금', '평가금액', '손익', '수익률', '보유일']);
 
 function Table({ headers, children }: { headers: string[]; children: React.ReactNode }) {
   return (
@@ -404,7 +658,7 @@ function Table({ headers, children }: { headers: string[]; children: React.React
             {headers.map((h, i) => (
               <th
                 key={i}
-                className={`px-2 py-1.5 font-medium text-gray-500 whitespace-nowrap ${h === '금액' ? 'text-right' : 'text-left'}`}
+                className={`px-2 py-1.5 font-medium text-gray-500 whitespace-nowrap ${RIGHT_ALIGNED_HEADERS.has(h) ? 'text-right' : 'text-left'}`}
               >
                 {h}
               </th>
@@ -439,17 +693,30 @@ function ItemRow({
   cells,
   memo,
   onClick,
+  rowClassName = '',
 }: {
   cells: React.ReactNode[];
   memo?: string;
-  onClick: () => void;
+  // 없으면 클릭할 수 없는 줄(자산 현황의 투자 현황 자동 합산 줄)
+  onClick?: () => void;
+  rowClassName?: string;
 }) {
   return (
-    <tr onClick={onClick} className="cursor-pointer hover:bg-gray-50 transition-colors">
+    <tr onClick={onClick} className={`${onClick ? 'cursor-pointer hover:bg-gray-50 transition-colors' : ''} ${rowClassName}`}>
       {cells.map((cell, i) => (
         <Td key={i}>{cell}</Td>
       ))}
       <Td>{memo || ''}</Td>
     </tr>
+  );
+}
+
+// 시세를 마지막으로 저장(확인)한 날 — 7일 넘게 지났으면 주황색 ⚠로 "최신 시세가 아닐 수 있음"을 알림
+function UpdatedAtCell({ priceUpdatedAt, today }: { priceUpdatedAt: string; today: string }) {
+  const stale = isStaleHolding(priceUpdatedAt, today);
+  return (
+    <span className={stale ? 'text-amber-600' : ''} title={stale ? '시세를 7일 넘게 갱신하지 않았어요' : undefined}>
+      {formatMonthDayDot(priceUpdatedAt)}{stale ? ' ⚠' : ''}
+    </span>
   );
 }

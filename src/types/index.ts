@@ -148,7 +148,9 @@ export type BackupTable =
   | 'SCHEDULE_EVENTS'
   | 'HOUSEHOLD_INCOMES'
   | 'HOUSEHOLD_BUDGET_ITEMS'
-  | 'HOUSEHOLD_HISTORY';
+  | 'HOUSEHOLD_HISTORY'
+  | 'HOUSEHOLD_HOLDINGS'
+  | 'HOUSEHOLD_HOLDING_HISTORY';
 export type BackupPeriod = 'ALL' | 'RECENT_3_MONTHS';
 
 export type ScheduleCategory =
@@ -259,9 +261,55 @@ export interface HouseholdBudgetItemPayload {
   memo?: string;
 }
 
+// 투자 현황 — STOCK은 종목(투자원금/평가금액으로 손익 계산), CASH는 증권 계좌의 예수금(원금·매수일 없음)
+export type HouseholdHoldingKind = 'STOCK' | 'CASH';
+
+export interface HouseholdHolding {
+  id: number;
+  kind: HouseholdHoldingKind;
+  owner: HouseholdPayer;
+  name: string;
+  broker?: string;
+  principal?: number;
+  evaluation: number;
+  purchaseDate?: string;
+  priceUpdatedAt: string;
+  memo?: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string;
+}
+
+export interface HouseholdHoldingPayload {
+  kind: HouseholdHoldingKind;
+  owner: HouseholdPayer;
+  name?: string;
+  broker?: string;
+  principal?: number;
+  evaluation: number;
+  purchaseDate?: string;
+  memo?: string;
+}
+
+export interface HouseholdHoldingHistoryEntry {
+  id: number;
+  action: HouseholdHistoryAction;
+  kind: HouseholdHoldingKind;
+  owner: HouseholdPayer;
+  name: string;
+  broker?: string;
+  principal?: number;
+  evaluation: number;
+  purchaseDate?: string;
+  memo?: string;
+  createdAt: string;
+}
+
 export interface HouseholdBudgetOverview {
   incomes: HouseholdIncome[];
   items: HouseholdBudgetItem[];
+  // 투자 현황 도입 전에 저장된 localStorage 캐시에는 이 필드가 없을 수 있어서 optional — 읽는 쪽에서 ?? [] 처리
+  holdings?: HouseholdHolding[];
 }
 
 export interface HouseholdBudgetMeta {

@@ -12,6 +12,8 @@ export const BACKUP_TABLE_LABELS: Record<BackupTable, string> = {
   HOUSEHOLD_INCOMES: '가계 현황 - 수입',
   HOUSEHOLD_BUDGET_ITEMS: '가계 현황 - 예산 항목',
   HOUSEHOLD_HISTORY: '가계 현황 - 변경 이력',
+  HOUSEHOLD_HOLDINGS: '가계 현황 - 투자 현황',
+  HOUSEHOLD_HOLDING_HISTORY: '가계 현황 - 투자 변경 이력',
 };
 
 export const BACKUP_PERIOD_LABELS: Record<BackupPeriod, string> = {
