@@ -1,4 +1,4 @@
-import { ApiResponse, BackupPeriod, BackupTable, ExpenseMeta, ExpenseRecord, ExpenseRecordPayload, HouseholdBudgetItem, HouseholdBudgetItemPayload, HouseholdBudgetMeta, HouseholdBudgetOverview, HouseholdHistoryEntry, HouseholdHolding, HouseholdHoldingHistoryEntry, HouseholdHoldingPayload, HouseholdIncome, HouseholdIncomePayload, Marker, PageResponse, Photo, PhotoAdminEntry, PhotoEntityType, PhotoPresignResponse, Place, PlaceDetail, PlaceRecentSortBy, PlaceType, ScheduleEvent, ScheduleEventPayload, ScheduleMemo, ScheduleMeta, TableData, WeightMeta, WeightRecord, WeightRecordUpsertPayload } from '@/types';
+import { ApiResponse, BackupPeriod, BackupTable, ExpenseMeta, ExpenseRecord, ExpenseRecordPayload, HoldingPriceRefreshResult, HoldingQuote, HouseholdBudgetItem, HouseholdBudgetItemPayload, HouseholdBudgetMeta, HouseholdBudgetOverview, HouseholdHistoryEntry, HouseholdHolding, HouseholdHoldingHistoryEntry, HouseholdHoldingMarket, HouseholdHoldingPayload, HouseholdIncome, HouseholdIncomePayload, Marker, PageResponse, Photo, PhotoAdminEntry, PhotoEntityType, PhotoPresignResponse, Place, PlaceDetail, PlaceRecentSortBy, PlaceType, ScheduleEvent, ScheduleEventPayload, ScheduleMemo, ScheduleMeta, TableData, WeightMeta, WeightRecord, WeightRecordUpsertPayload } from '@/types';
 import { clearExpenseCache } from '@/utils/expenseCache';
 import { clearHouseholdCache } from '@/utils/householdCache';
 import { clearScheduleCache } from '@/utils/scheduleCache';
@@ -525,6 +525,18 @@ export const householdBudgetApi = {
 
   getHoldingHistory: (id: number) => {
     return fetchApi<HouseholdHoldingHistoryEntry[]>(`/household-budget/holdings/${id}/history`);
+  },
+
+  // 폼의 "시세 확인" — 저장 전에 시장/코드가 맞는지, 원화 현재가가 얼마인지 조회
+  quoteHolding: (market: HouseholdHoldingMarket, symbol: string) => {
+    return fetchApi<HoldingQuote>(`/household-budget/holdings/quote?market=${market}&symbol=${encodeURIComponent(symbol)}`);
+  },
+
+  // 종목 하나의 평가금액을 수량 × 현재가로 갱신 — 화면이 대상 종목마다 순서대로 호출해서 진행률을 보여줌
+  refreshHoldingPrice: (id: number) => {
+    return fetchApi<HoldingPriceRefreshResult>(`/household-budget/holdings/${id}/refresh-price`, {
+      method: 'POST',
+    });
   },
 
   // 가계부 주간 정산처럼 관리자가 직접 눌렀을 때만 텔레그램(가계부 그룹)으로 투자 현황 요약 전송

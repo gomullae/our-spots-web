@@ -1,4 +1,4 @@
-import { HouseholdAccount, HouseholdAssetKind, HouseholdAutoDebitSource, HouseholdHoldingKind, HouseholdPayer, HouseholdSectionType } from '@/types';
+import { HouseholdAccount, HouseholdAssetKind, HouseholdAutoDebitSource, HouseholdHoldingKind, HouseholdHoldingMarket, HouseholdPayer, HouseholdSectionType } from '@/types';
 
 export const HOUSEHOLD_SECTION_LABELS: Record<HouseholdSectionType, string> = {
   FIXED_COST: '고정비',
@@ -67,3 +67,18 @@ export const HOUSEHOLD_HOLDING_KIND_LABELS: Record<HouseholdHoldingKind, string>
 export function holdingAccountAssetLabel(ownerLabel: string): string {
   return `${ownerLabel} 증권 계좌`;
 }
+
+// 시세 자동 갱신 시장 — 코드 입력 예시는 폼 placeholder용(백엔드가 시장별로 Yahoo/업비트/네이버 티커로 변환)
+export const HOUSEHOLD_HOLDING_MARKET_LABELS: Record<HouseholdHoldingMarket, string> = {
+  KOSPI: '코스피',
+  KOSDAQ: '코스닥',
+  US: '미국',
+  CRYPTO: '코인',
+};
+export const HOUSEHOLD_HOLDING_MARKETS: HouseholdHoldingMarket[] = ['KOSPI', 'KOSDAQ', 'US', 'CRYPTO'];
+export const HOUSEHOLD_HOLDING_SYMBOL_EXAMPLES: Record<HouseholdHoldingMarket, string> = {
+  KOSPI: '예: 005930 (6자리 종목 코드)',
+  KOSDAQ: '예: 247540 (6자리 종목 코드)',
+  US: '예: CPNG (티커)',
+  CRYPTO: '예: BTC, ETH, XRP',
+};

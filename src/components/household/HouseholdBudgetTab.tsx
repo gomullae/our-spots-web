@@ -21,6 +21,8 @@ import {
   groupHoldingsByOwner,
   holdingDays,
   holdingDisplayName,
+  holdingAttention,
+  isRefreshDue,
   isStaleHolding,
   profitColorClass,
   stockProfit,
@@ -101,6 +103,8 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null);
   const [holdingForm, setHoldingForm] = useState<HoldingFormState | null>(null);
   const [isSendingSummary, setIsSendingSummary] = useState(false);
+  // 시세 갱신 진행 상황(done/total) — null이면 진행 중 아님
+  const [refreshProgress, setRefreshProgress] = useState<{ done: number; total: number } | null>(null);
 
   // ===== 계산 ===== 폼 열기/닫기 등 items/incomes와 무관한 리렌더에서는 다시 계산하지 않도록 useMemo로 묶음
   const {
@@ -266,6 +270,36 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
     }, true);
   };
 
+  // 시세 자동 갱신 종목 중 마지막 갱신 후 24시간 이상 지난 것만 종목마다 순서대로 갱신하면서 진행률(3/9)을 보여줌.
+  // 실패한 종목은 갱신 시각이 안 바뀌어서 다음에 누르면 자동으로 다시 대상이 됨
+  const handleRefreshPrices = async () => {
+    const targets = holdings.filter((h) => isRefreshDue(h, Date.now()));
+    if (targets.length === 0) return;
+
+    setRefreshProgress({ done: 0, total: targets.length });
+    const failedNames: string[] = [];
+    let fxRate: number | undefined;
+    for (const [index, target] of targets.entries()) {
+      try {
+        const result = await householdBudgetApi.refreshHoldingPrice(target.id);
+        if (result.fxRate) fxRate = result.fxRate;
+      } catch {
+        failedNames.push(target.name);
+      }
+      setRefreshProgress({ done: index + 1, total: targets.length });
+    }
+    setRefreshProgress(null);
+    await fetchAll();
+
+    const updated = targets.length - failedNames.length;
+    if (failedNames.length > 0) {
+      showToast(`${targets.length}개 중 ${updated}개 갱신, 실패: ${failedNames.join(', ')}`, 'error');
+    } else {
+      const fx = fxRate ? ` (환율 ${fxRate.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원)` : '';
+      showToast(`${updated}개 종목 시세를 갱신했습니다${fx}`, 'success');
+    }
+  };
+
   // 가계부 "정산 보내기"처럼 업데이트를 다 끝낸 뒤 한 번만 누르는 수동 전송(수정할 때마다 자동으로 보내지 않음)
   const handleSendSummary = async () => {
     if (holdings.length === 0) {
@@ -287,6 +321,8 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
 
   // 보유일/갱신일 경과 계산 기준(렌더마다 한 번)
   const today = todayString();
+  // 이번에 갱신할 종목 수(24시간 이상 지난 자동 갱신 종목) — 버튼 라벨/활성 여부용
+  const refreshDueCount = holdings.filter((h) => isRefreshDue(h, Date.now())).length;
 
   // TS가 'mode' in 체크로 알아서 HouseholdBudgetItem으로 좁혀줘서 'as HouseholdBudgetItem' 캐스팅 없이 씀
   const editItem = itemForm && !('mode' in itemForm) ? itemForm : null;
@@ -415,13 +451,26 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
         onAdd={() => setHoldingForm('new')}
         addLabel="+ 종목/예수금 추가"
         extra={
+          <span className="flex items-center gap-1.5">
+            <button
+              onClick={handleRefreshPrices}
+              disabled={refreshProgress !== null || refreshDueCount === 0}
+              className="px-2.5 py-1 rounded-lg bg-blue-500 text-white text-[11px] font-medium whitespace-nowrap hover:bg-blue-600 disabled:opacity-50 transition-colors"
+            >
+              {refreshProgress
+                ? `갱신 중 ${refreshProgress.done}/${refreshProgress.total}`
+                : refreshDueCount > 0
+                  ? `시세 갱신 (${refreshDueCount})`
+                  : '시세 갱신'}
+            </button>
           <button
             onClick={handleSendSummary}
             disabled={isSendingSummary}
-            className="px-2.5 py-1 rounded-lg bg-gray-900 text-white text-[11px] font-medium hover:bg-gray-800 disabled:opacity-50 transition-colors"
+            className="px-2.5 py-1 rounded-lg bg-gray-900 text-white text-[11px] font-medium whitespace-nowrap hover:bg-gray-800 disabled:opacity-50 transition-colors"
           >
             {isSendingSummary ? '전송 중...' : '텔레그램 보내기'}
           </button>
+          </span>
         }
       />
       <Table headers={['종목', '투자원금', '평가금액', '손익', '수익률', '증권사', '매수일', '보유일', '갱신일', '비고']}>
@@ -458,6 +507,19 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
                 <Td className="text-right">{formatAmount(group.totals.accountTotal)}</Td>
                 <Td colSpan={7}></Td>
               </tr>,
+              // 투자 소계는 계좌 총액 바로 아래(종목들 위)에 둠 — 계좌 총액을 보고 바로 투자 성적(원금/평가/손익/수익률)을 읽도록
+              ...(group.stocks.length > 0
+                ? [
+                    <tr key={`${group.owner}-stock-subtotal`} className="bg-gray-50 text-gray-500">
+                      <Td className="pl-4">└ 투자 소계</Td>
+                      <Td className="text-right">{formatAmount(group.totals.principal)}</Td>
+                      <Td className="text-right">{formatAmount(group.totals.stockEvaluation)}</Td>
+                      <Td className={`text-right ${profitColorClass(group.totals.profit)}`}>{formatSignedAmount(group.totals.profit)}</Td>
+                      <Td className={`text-right ${profitColorClass(group.totals.profit)}`}>{formatRatePercent(group.totals.ratePercent)}</Td>
+                      <Td colSpan={5}></Td>
+                    </tr>,
+                  ]
+                : []),
               ...group.stocks.map((stock) => {
                 const profit = stockProfit(stock);
                 const days = holdingDays(stock.purchaseDate, today);
@@ -465,7 +527,7 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
                   <ItemRow
                     key={stock.id}
                     cells={[
-                      stock.name,
+                      <StockNameCell key="name" stock={stock} today={today} />,
                       <span key="principal" className="block text-right">{formatAmount(stock.principal ?? 0)}</span>,
                       <span key="evaluation" className="block text-right">{formatAmount(stock.evaluation)}</span>,
                       <span key="profit" className={`block text-right ${profitColorClass(profit)}`}>{formatSignedAmount(profit)}</span>,
@@ -480,18 +542,6 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
                   />
                 );
               }),
-              ...(group.stocks.length > 0
-                ? [
-                    <tr key={`${group.owner}-stock-subtotal`} className="bg-gray-50 text-gray-500">
-                      <Td className="pl-4">└ 투자 소계</Td>
-                      <Td className="text-right">{formatAmount(group.totals.principal)}</Td>
-                      <Td className="text-right">{formatAmount(group.totals.stockEvaluation)}</Td>
-                      <Td className={`text-right ${profitColorClass(group.totals.profit)}`}>{formatSignedAmount(group.totals.profit)}</Td>
-                      <Td className={`text-right ${profitColorClass(group.totals.profit)}`}>{formatRatePercent(group.totals.ratePercent)}</Td>
-                      <Td colSpan={5}></Td>
-                    </tr>,
-                  ]
-                : []),
               ...group.cash.map((cash) => (
                 <ItemRow
                   key={cash.id}
@@ -608,6 +658,10 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
           initialEvaluation={holdingForm !== 'new' ? holdingForm.evaluation : undefined}
           initialPurchaseDate={holdingForm !== 'new' ? holdingForm.purchaseDate : undefined}
           initialMemo={holdingForm !== 'new' ? holdingForm.memo : undefined}
+          initialMarket={holdingForm !== 'new' ? holdingForm.market : undefined}
+          initialSymbol={holdingForm !== 'new' ? holdingForm.symbol : undefined}
+          initialQuantity={holdingForm !== 'new' ? holdingForm.quantity : undefined}
+          initialAvgPrice={holdingForm !== 'new' ? holdingForm.avgPrice : undefined}
           priceUpdatedAt={holdingForm !== 'new' ? holdingForm.priceUpdatedAt : undefined}
           onSubmit={holdingForm === 'new' ? handleCreateHolding : handleUpdateHolding}
           onClose={() => setHoldingForm(null)}
@@ -634,11 +688,12 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
 
 function SectionHeader({ title, onAdd, addLabel, extra }: { title: string; onAdd: () => void; addLabel: string; extra?: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between">
-      <h3 className="text-sm font-bold">{title}</h3>
-      <div className="flex items-center gap-3">
+    // 모바일에서 버튼이 많으면(투자 현황: 시세 갱신/텔레그램/추가) 글자가 세로로 꺾이지 않고 다음 줄로 내려가게 wrap + nowrap
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+      <h3 className="text-sm font-bold whitespace-nowrap">{title}</h3>
+      <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5">
         {extra}
-        <button onClick={onAdd} className="text-xs font-medium text-blue-600 hover:text-blue-700">
+        <button onClick={onAdd} className="text-xs font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap">
           {addLabel}
         </button>
       </div>
@@ -711,11 +766,26 @@ function ItemRow({
   );
 }
 
-// 시세를 마지막으로 저장(확인)한 날 — 7일 넘게 지났으면 주황색 ⚠로 "최신 시세가 아닐 수 있음"을 알림
+// 종목명 — 갱신이 7일 이상 안 됐거나 시세 자동 갱신이 설정 안 된 종목은 이름 옆에 주황 ⚠를 붙여서,
+// 가로 스크롤 없이도 갱신을 놓친/자동화가 안 된 종목이 보이게 함
+function StockNameCell({ stock, today }: { stock: HouseholdHolding; today: string }) {
+  const attention = holdingAttention(stock, today);
+  if (!attention) return <>{stock.name}</>;
+  return (
+    <span>
+      {stock.name}{' '}
+      <span className="text-amber-600" title={attention === 'stale' ? '시세를 7일 이상 갱신하지 않았어요' : '시세 자동 갱신이 설정되지 않았어요(수동 입력 종목)'}>
+        ⚠
+      </span>
+    </span>
+  );
+}
+
+// 시세를 마지막으로 저장(확인)한 날 — 7일 이상 지났으면 주황색 ⚠로 "최신 시세가 아닐 수 있음"을 알림
 function UpdatedAtCell({ priceUpdatedAt, today }: { priceUpdatedAt: string; today: string }) {
   const stale = isStaleHolding(priceUpdatedAt, today);
   return (
-    <span className={stale ? 'text-amber-600' : ''} title={stale ? '시세를 7일 넘게 갱신하지 않았어요' : undefined}>
+    <span className={stale ? 'text-amber-600' : ''} title={stale ? '시세를 7일 이상 갱신하지 않았어요' : undefined}>
       {formatMonthDayDot(priceUpdatedAt)}{stale ? ' ⚠' : ''}
     </span>
   );

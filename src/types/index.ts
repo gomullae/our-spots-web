@@ -264,6 +264,9 @@ export interface HouseholdBudgetItemPayload {
 // 투자 현황 — STOCK은 종목(투자원금/평가금액으로 손익 계산), CASH는 증권 계좌의 예수금(원금·매수일 없음)
 export type HouseholdHoldingKind = 'STOCK' | 'CASH';
 
+// 시세 자동 갱신용 시장 — 코스피/코스닥(국내 주식·ETF), 미국(달러→원화 환산), 코인(거래소 현물)
+export type HouseholdHoldingMarket = 'KOSPI' | 'KOSDAQ' | 'US' | 'CRYPTO';
+
 export interface HouseholdHolding {
   id: number;
   kind: HouseholdHoldingKind;
@@ -275,9 +278,27 @@ export interface HouseholdHolding {
   purchaseDate?: string;
   priceUpdatedAt: string;
   memo?: string;
+  // 시장/코드/수량이 있으면 "시세 갱신"으로 평가금액이 자동 계산되는 종목, 없으면 수동 입력 종목
+  market?: HouseholdHoldingMarket;
+  symbol?: string;
+  quantity?: number;
+  avgPrice?: number;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string;
+}
+
+// 폼의 "시세 확인" 응답 — 원화 환산 현재가(미국 주식은 환율 적용 후)와 적용 환율(원화 종목은 없음)
+export interface HoldingQuote {
+  priceKrw: number;
+  fxRate?: number;
+}
+
+// 종목 하나 "시세 갱신" 결과 — 새 평가금액, 값이 실제로 바뀌었는지, 적용한 환율(미국 종목만)
+export interface HoldingPriceRefreshResult {
+  evaluation: number;
+  changed: boolean;
+  fxRate?: number;
 }
 
 export interface HouseholdHoldingPayload {
@@ -289,6 +310,10 @@ export interface HouseholdHoldingPayload {
   evaluation: number;
   purchaseDate?: string;
   memo?: string;
+  market?: HouseholdHoldingMarket;
+  symbol?: string;
+  quantity?: number;
+  avgPrice?: number;
 }
 
 export interface HouseholdHoldingHistoryEntry {

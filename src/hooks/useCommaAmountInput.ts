@@ -13,5 +13,8 @@ export function useCommaAmountInput(initialAmount?: number) {
     setAmount(digits ? Number(digits).toLocaleString('ko-KR') : '');
   };
 
-  return { amount, amountValue, handleAmountChange };
+  // 시세 확인/자동 계산처럼 코드에서 값을 채울 때 사용
+  const setAmountValue = (value: number) => setAmount(Number.isFinite(value) ? value.toLocaleString('ko-KR') : '');
+
+  return { amount, amountValue, handleAmountChange, setAmountValue };
 }
