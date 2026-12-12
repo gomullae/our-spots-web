@@ -5,6 +5,7 @@ import HouseholdIncomeForm from './HouseholdIncomeForm';
 import HouseholdItemForm from './HouseholdItemForm';
 import HouseholdHistoryModal from './HouseholdHistoryModal';
 import HouseholdHoldingForm from './HouseholdHoldingForm';
+import { RefreshIcon } from '@/components/icons';
 import { Toast } from '@/hooks/useToast';
 import { useCachedFetch } from '@/hooks/useCachedFetch';
 import { householdBudgetApi } from '@/services/api';
@@ -22,6 +23,7 @@ import {
   holdingDays,
   holdingDisplayName,
   holdingAttention,
+  isPriceTracked,
   isRefreshDue,
   isStaleHolding,
   profitColorClass,
@@ -104,6 +106,8 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
   const [holdingForm, setHoldingForm] = useState<HoldingFormState | null>(null);
   const [isSendingSummary, setIsSendingSummary] = useState(false);
   // 시세 갱신 진행 상황(done/total) — null이면 진행 중 아님
+  // 행 옆 새로고침 아이콘으로 개별 갱신 중인 종목 id
+  const [refreshingId, setRefreshingId] = useState<number | null>(null);
   const [refreshProgress, setRefreshProgress] = useState<{ done: number; total: number } | null>(null);
 
   // ===== 계산 ===== 폼 열기/닫기 등 items/incomes와 무관한 리렌더에서는 다시 계산하지 않도록 useMemo로 묶음
@@ -297,6 +301,20 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
     } else {
       const fx = fxRate ? ` (환율 ${fxRate.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원)` : '';
       showToast(`${updated}개 종목 시세를 갱신했습니다${fx}`, 'success');
+    }
+  };
+
+  // 행 옆 새로고침 아이콘 — 24시간 규칙과 상관없이 이 종목 하나만 바로 갱신
+  const handleRefreshOne = async (holding: HouseholdHolding) => {
+    setRefreshingId(holding.id);
+    try {
+      const result = await householdBudgetApi.refreshHoldingPrice(holding.id);
+      await fetchAll();
+      showToast(`${holding.name} 시세를 갱신했습니다${result.changed ? '' : ' (변동 없음)'}`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '시세 갱신에 실패했습니다', 'error');
+    } finally {
+      setRefreshingId(null);
     }
   };
 
@@ -535,7 +553,13 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
                       stock.broker || '',
                       stock.purchaseDate ? formatDotDate(stock.purchaseDate) : '-',
                       <span key="days" className="block text-right">{days !== null ? `${days.toLocaleString('ko-KR')}일` : '-'}</span>,
-                      <UpdatedAtCell key="updated" priceUpdatedAt={stock.priceUpdatedAt} today={today} />,
+                      <UpdatedAtCell
+                        key="updated"
+                        priceUpdatedAt={stock.priceUpdatedAt}
+                        today={today}
+                        onRefresh={isPriceTracked(stock) ? () => handleRefreshOne(stock) : undefined}
+                        isRefreshing={refreshingId === stock.id || refreshProgress !== null}
+                      />,
                     ]}
                     memo={stock.memo}
                     onClick={() => setHoldingForm(stock)}
@@ -782,11 +806,40 @@ function StockNameCell({ stock, today }: { stock: HouseholdHolding; today: strin
 }
 
 // 시세를 마지막으로 저장(확인)한 날 — 7일 이상 지났으면 주황색 ⚠로 "최신 시세가 아닐 수 있음"을 알림
-function UpdatedAtCell({ priceUpdatedAt, today }: { priceUpdatedAt: string; today: string }) {
+function UpdatedAtCell({
+  priceUpdatedAt,
+  today,
+  onRefresh,
+  isRefreshing,
+}: {
+  priceUpdatedAt: string;
+  today: string;
+  // 있으면(시세 자동 갱신 종목) 날짜 오른쪽에 개별 갱신 아이콘 표시
+  onRefresh?: () => void;
+  isRefreshing?: boolean;
+}) {
   const stale = isStaleHolding(priceUpdatedAt, today);
   return (
-    <span className={stale ? 'text-amber-600' : ''} title={stale ? '시세를 7일 이상 갱신하지 않았어요' : undefined}>
-      {formatMonthDayDot(priceUpdatedAt)}{stale ? ' ⚠' : ''}
+    <span className="inline-flex items-center gap-1.5">
+      <span className={stale ? 'text-amber-600' : ''} title={stale ? '시세를 7일 이상 갱신하지 않았어요' : undefined}>
+        {formatMonthDayDot(priceUpdatedAt)}{stale ? ' ⚠' : ''}
+      </span>
+      {onRefresh && (
+        <button
+          type="button"
+          onClick={(e) => {
+            // 행 전체가 수정 폼을 여는 클릭 영역이라 아이콘 클릭이 같이 전달되지 않게 막음
+            e.stopPropagation();
+            onRefresh();
+          }}
+          disabled={isRefreshing}
+          title="이 종목 시세 갱신"
+          aria-label="이 종목 시세 갱신"
+          className="p-0.5 rounded text-gray-400 hover:text-blue-600 hover:bg-blue-50 disabled:opacity-40 transition-colors"
+        >
+          <RefreshIcon className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+        </button>
+      )}
     </span>
   );
 }
