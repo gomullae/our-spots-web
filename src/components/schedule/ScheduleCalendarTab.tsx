@@ -22,7 +22,8 @@ interface ScheduleCalendarTabProps {
 }
 
 const WEEKDAY_HEADERS = ['월', '화', '수', '목', '금', '토', '일'];
-const DATE_HEADER_HEIGHT = 22;
+// 날짜 줄 높이 — 오늘 표시 원(24px)이 일정 막대와 겹치거나 잘리지 않도록 원 높이 + 위아래 여백만큼 확보
+const DATE_HEADER_HEIGHT = 28;
 const LANE_HEIGHT = 20;
 // 일정이 없어도 데스크탑 캘린더 앱처럼 칸이 넉넉해 보이도록 하는 최소 높이
 const MIN_ROW_HEIGHT = 112;
@@ -217,11 +218,22 @@ export default function ScheduleCalendarTab({ showToast, showConfirm }: Schedule
                       <div
                         key={day}
                         onClick={() => handleDayClick(day)}
-                        className={`border-r border-gray-100 last:border-r-0 px-1 pt-0.5 cursor-pointer hover:bg-gray-50 transition-colors ${isToday ? 'bg-gray-100' : ''}`}
+                        className="border-r border-gray-100 last:border-r-0 px-1 pt-0.5 cursor-pointer hover:bg-gray-50 transition-colors"
                       >
+                        {/* 모든 날짜를 같은 24px 박스에 가운데 정렬 — 오늘만 요일 색(평일/토 파랑, 일 빨강)으로 채운 원 + 흰 글자(구글/애플 캘린더 방식).
+                            원 색을 그날의 날짜 색과 맞춰서 일요일은 빨강 날임이 유지되고, 두 자리 날짜도 좌우 여백 약 5px로 여유가 있음 */}
                         <span
-                          className={`text-[11px] ${isToday ? 'font-bold' : ''} ${
-                            !inCurrentMonth ? 'text-gray-300' : dayOfWeek === 0 ? 'text-red-500' : dayOfWeek === 6 ? 'text-blue-500' : 'text-gray-600'
+                          aria-current={isToday ? 'date' : undefined}
+                          className={`flex h-6 w-6 items-center justify-center rounded-full text-[11px] leading-none ${
+                            isToday
+                              ? `font-bold text-white ${dayOfWeek === 0 ? 'bg-red-500' : 'bg-blue-500'}`
+                              : !inCurrentMonth
+                                ? 'text-gray-300'
+                                : dayOfWeek === 0
+                                  ? 'text-red-500'
+                                  : dayOfWeek === 6
+                                    ? 'text-blue-500'
+                                    : 'text-gray-600'
                           }`}
                         >
                           {parseDateString(day).getDate()}
