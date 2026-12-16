@@ -264,8 +264,8 @@ export interface HouseholdBudgetItemPayload {
 // 투자 현황 — STOCK은 종목(투자원금/평가금액으로 손익 계산), CASH는 증권 계좌의 예수금(원금·매수일 없음)
 export type HouseholdHoldingKind = 'STOCK' | 'CASH';
 
-// 시세 자동 갱신용 시장 — 코스피/코스닥(국내 주식·ETF), 미국(달러→원화 환산), 코인(거래소 현물)
-export type HouseholdHoldingMarket = 'KOSPI' | 'KOSDAQ' | 'US' | 'CRYPTO';
+// 시세 자동 갱신용 시장 — 국내(코스피/코스닥 통합, 주식·ETF), 미국(달러→원화 환산), 코인(거래소 현물)
+export type HouseholdHoldingMarket = 'KR' | 'US' | 'CRYPTO';
 
 export interface HouseholdHolding {
   id: number;

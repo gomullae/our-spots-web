@@ -79,12 +79,6 @@ export default function HouseholdHoldingForm({
   const [quote, setQuote] = useState<HoldingQuote | null>(null);
   const [quoteError, setQuoteError] = useState<string | undefined>();
   const [isQuoting, setIsQuoting] = useState(false);
-  // 투자원금은 수량 × 평균 매입단가로 자동 채우되, 사용자가 직접 고치면(수수료/환율 반영) 더 이상 덮어쓰지 않음.
-  // 수정 모드에서 저장된 원금이 수량×단가와 다르면 이미 직접 고친 값이라 처음부터 "직접 수정함"으로 시작
-  const [principalTouched, setPrincipalTouched] = useState(() => {
-    if (initialPrincipal == null) return false;
-    return !(initialQuantity != null && initialAvgPrice != null && Math.round(initialQuantity * initialAvgPrice) === initialPrincipal);
-  });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | undefined>();
   useEscapeKey(onClose);
@@ -100,35 +94,30 @@ export default function HouseholdHoldingForm({
   const isTrackingRequired = isStock && !isEditMode;
   // 백엔드 요청 검증(HouseholdHoldingRequest.SYMBOL_PATTERN)과 같은 규칙 — 저장 버튼을 누른 뒤에야 에러가 뜨지 않게 미리 막음
   const isSymbolValid = /^[A-Za-z0-9.\-=]{1,20}$/.test(symbol.trim());
-  const isTrackingValid = !isTracking || (isSymbolValid && quantityValue > 0);
+  const isTrackingValid = !isTracking || (isSymbolValid && quantityValue > 0 && avgPriceValue > 0);
+
+  // 시세 자동 갱신 종목은 투자원금/평가금액을 직접 입력하지 않고 계산해서 씀(2026-12-16):
+  //  - 투자원금 = 수량 × 평균 매입단가
+  //  - 평가금액 = 수량 × 현재가(원화). 현재가는 이 폼에서 "시세 확인"으로 받은 값이 있으면 그 값, 없으면
+  //    같은 종목으로 마지막에 저장된 시세(저장된 평가금액 ÷ 수량), 그것도 없으면(새 종목) 저장할 때 서버에서 조회
+  const isSameSymbolAsSaved = market === (initialMarket ?? '') && symbol.trim().toUpperCase() === (initialSymbol ?? '').toUpperCase();
+  const lastSavedUnitPrice =
+    isEditMode && isSameSymbolAsSaved && initialQuantity != null && initialQuantity > 0 && initialEvaluation != null
+      ? initialEvaluation / initialQuantity
+      : null;
+  const unitPrice = quote?.priceKrw ?? lastSavedUnitPrice;
+  const computedPrincipal = isTracking && quantityValue > 0 && avgPriceValue > 0 ? Math.round(quantityValue * avgPriceValue) : null;
+  const computedEvaluation = isTracking && quantityValue > 0 && unitPrice != null ? Math.round(quantityValue * unitPrice) : null;
+  const principalValue = isTracking ? computedPrincipal : hasPrincipal ? principalInput.amountValue : null;
+  const evaluationValue = isTracking ? computedEvaluation : hasEvaluation ? evaluationInput.amountValue : null;
+
+  // 시세 자동 갱신 종목은 평가금액이 아직 없어도(새 종목) 저장 시 자동으로 시세를 조회하므로 막지 않음
   const isValid = isStock
-    ? name.trim().length > 0 && hasPrincipal && hasEvaluation && isTrackingValid && (!isTrackingRequired || isTracking)
+    ? name.trim().length > 0 && isTrackingValid && (!isTrackingRequired || isTracking) && (isTracking || (hasPrincipal && hasEvaluation))
     : broker.trim().length > 0 && hasEvaluation;
 
-  // 수량/매입단가가 바뀔 때 투자원금(직접 안 고쳤을 때만), 시세를 확인했다면 평가금액도 같이 다시 계산
-  const recalc = (nextQuantity: string, nextAvgPrice: string) => {
-    const q = Number(nextQuantity);
-    const a = Number(nextAvgPrice);
-    if (!principalTouched && q > 0 && a > 0) principalInput.setAmountValue(Math.round(q * a));
-    if (quote && q > 0) evaluationInput.setAmountValue(Math.round(q * quote.priceKrw));
-  };
-
-  const handleQuantityChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const next = sanitizeDecimal(e.target.value);
-    setQuantity(next);
-    recalc(next, avgPrice);
-  };
-
-  const handleAvgPriceChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const next = sanitizeDecimal(e.target.value);
-    setAvgPrice(next);
-    recalc(quantity, next);
-  };
-
-  const handlePrincipalChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setPrincipalTouched(true);
-    principalInput.handleAmountChange(e);
-  };
+  const handleQuantityChange = (e: React.ChangeEvent<HTMLInputElement>) => setQuantity(sanitizeDecimal(e.target.value));
+  const handleAvgPriceChange = (e: React.ChangeEvent<HTMLInputElement>) => setAvgPrice(sanitizeDecimal(e.target.value));
 
   const handleMarketChange = (next: HouseholdHoldingMarket | '') => {
     setMarket(next);
@@ -142,9 +131,7 @@ export default function HouseholdHoldingForm({
     setIsQuoting(true);
     setQuoteError(undefined);
     try {
-      const result = await householdBudgetApi.quoteHolding(market, symbol.trim());
-      setQuote(result);
-      if (quantityValue > 0) evaluationInput.setAmountValue(Math.round(quantityValue * result.priceKrw));
+      setQuote(await householdBudgetApi.quoteHolding(market, symbol.trim()));
     } catch (err) {
       setQuote(null);
       setQuoteError(err instanceof Error ? err.message : '시세를 가져오지 못했습니다');
@@ -153,8 +140,8 @@ export default function HouseholdHoldingForm({
     }
   };
 
-  const profit = evaluationInput.amountValue - principalInput.amountValue;
-  const rate = ratePercent(profit, principalInput.amountValue);
+  const profit = (evaluationValue ?? 0) - (principalValue ?? 0);
+  const rate = ratePercent(profit, principalValue ?? 0);
   const days = holdingDays(purchaseDate || undefined, todayString());
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -163,13 +150,19 @@ export default function HouseholdHoldingForm({
     setError(undefined);
     setIsSubmitting(true);
     try {
+      // 새 종목처럼 기준이 될 시세가 아직 없으면 저장 직전에 현재 시세를 받아서 평가금액을 계산
+      let evaluation = evaluationValue;
+      if (isTracking && evaluation == null) {
+        const fetched = await householdBudgetApi.quoteHolding(market as HouseholdHoldingMarket, symbol.trim());
+        evaluation = Math.round(quantityValue * fetched.priceKrw);
+      }
       await onSubmit({
         kind,
         owner,
         name: isStock ? name.trim() : undefined,
         broker: broker.trim() || undefined,
-        principal: isStock ? principalInput.amountValue : undefined,
-        evaluation: evaluationInput.amountValue,
+        principal: isStock ? (principalValue ?? 0) : undefined,
+        evaluation: evaluation ?? 0,
         purchaseDate: isStock && purchaseDate ? purchaseDate : undefined,
         memo: memo.trim() || undefined,
         market: isTracking ? (market as HouseholdHoldingMarket) : undefined,
@@ -190,6 +183,7 @@ export default function HouseholdHoldingForm({
       selected ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
     }`;
   const inputClass = 'w-full px-3 py-2 border rounded-lg text-base focus:outline-none focus:ring-2 focus:ring-blue-500';
+  const readOnlyClass = 'w-full px-3 py-2 border rounded-lg text-base bg-gray-50 text-gray-600 cursor-not-allowed focus:outline-none';
 
   return (
     <FormModal title={isEditMode ? (isStock ? '투자 종목 수정' : '예수금 수정') : '투자 현황 추가'} onClose={onClose} onSubmit={handleSubmit}>
@@ -270,7 +264,7 @@ export default function HouseholdHoldingForm({
               </div>
               {quote && (
                 <p className="text-xs text-green-600">
-                  현재가 {Math.round(quote.priceKrw).toLocaleString('ko-KR')}원{quote.fxRate ? ` (환율 ${quote.fxRate.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원 적용)` : ''}
+                  ✓ 시세를 확인했어요{quote.fxRate ? ` (환율 ${quote.fxRate.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원 적용)` : ''}
                 </p>
               )}
               {symbol.trim() !== '' && !isSymbolValid && (
@@ -283,16 +277,11 @@ export default function HouseholdHoldingForm({
                   <input type="text" inputMode="decimal" value={quantity} onChange={handleQuantityChange} placeholder="예: 0.35" className={inputClass} />
                 </div>
                 <div className="flex-1">
-                  <label className="block text-xs text-gray-500 mb-1">평균 매입단가(원)</label>
+                  <label className="block text-xs text-gray-500 mb-1">평균 매입단가(원) *</label>
                   <input type="text" inputMode="decimal" value={avgPrice} onChange={handleAvgPriceChange} placeholder="1주당" className={inputClass} />
                 </div>
               </div>
-              {quantityValue > 0 && hasEvaluation && (
-                <p className="text-xs text-gray-500">
-                  현재가(평가금액 ÷ 수량) {Math.round(evaluationInput.amountValue / quantityValue).toLocaleString('ko-KR')}원
-                </p>
-              )}
-              <p className="text-[11px] text-gray-400">저장 후 &ldquo;시세 갱신&rdquo;을 누르면 평가금액이 수량 × 현재가로 자동 계산돼요.</p>
+              <p className="text-[11px] text-gray-400">투자원금은 수량 × 평균 매입단가, 평가금액은 수량 × 현재가로 자동 계산돼요.</p>
             </div>
           )}
         </div>
@@ -307,18 +296,38 @@ export default function HouseholdHoldingForm({
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">투자원금 *</label>
-            <input type="text" inputMode="numeric" value={principalInput.amount} onChange={handlePrincipalChange} placeholder="원" className={inputClass} required />
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              투자원금 {isTracking ? <span className="text-gray-400 font-normal">(자동 계산)</span> : '*'}
+            </label>
+            {isTracking ? (
+              <input type="text" readOnly value={computedPrincipal != null ? computedPrincipal.toLocaleString('ko-KR') : ''} placeholder="수량과 평균 매입단가를 입력하면 계산돼요" className={readOnlyClass} />
+            ) : (
+              <input type="text" inputMode="numeric" value={principalInput.amount} onChange={principalInput.handleAmountChange} placeholder="원" className={inputClass} required />
+            )}
           </div>
         </>
       )}
 
       <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">{isStock ? '현재 평가금액 *' : '예수금 *'}</label>
-        <input type="text" inputMode="numeric" value={evaluationInput.amount} onChange={evaluationInput.handleAmountChange} placeholder="원" className={inputClass} required />
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          {isStock ? '현재 평가금액 ' : '예수금 '}
+          {isTracking ? <span className="text-gray-400 font-normal">(자동 계산)</span> : '*'}
+        </label>
+        {isTracking ? (
+          <>
+            <input type="text" readOnly value={computedEvaluation != null ? computedEvaluation.toLocaleString('ko-KR') : ''} placeholder="저장할 때 현재 시세로 계산해요" className={readOnlyClass} />
+            {unitPrice != null && (
+              <p className="text-xs text-gray-400 mt-1">
+                현재가 {Math.round(unitPrice).toLocaleString('ko-KR')}원 ({quote ? '방금 확인한 시세' : '마지막으로 저장된 시세'} 기준)
+              </p>
+            )}
+          </>
+        ) : (
+          <input type="text" inputMode="numeric" value={evaluationInput.amount} onChange={evaluationInput.handleAmountChange} placeholder="원" className={inputClass} required />
+        )}
       </div>
 
-      {isStock && hasPrincipal && hasEvaluation && (
+      {isStock && principalValue != null && evaluationValue != null && (
         <div className="bg-gray-50 rounded-lg px-3 py-2 text-xs text-gray-500 leading-relaxed">
           손익 <b className={profitColorClass(profit)}>{formatSignedAmount(profit)}</b> · 수익률{' '}
           <b className={profitColorClass(profit)}>{formatRatePercent(rate)}</b> (자동 계산)

@@ -10,7 +10,7 @@ import { Toast } from '@/hooks/useToast';
 import { useCachedFetch } from '@/hooks/useCachedFetch';
 import { householdBudgetApi } from '@/services/api';
 import { HouseholdAssetKind, HouseholdBudgetItem, HouseholdBudgetItemPayload, HouseholdBudgetOverview, HouseholdHolding, HouseholdHoldingPayload, HouseholdIncome, HouseholdIncomePayload, HouseholdPayer, HouseholdSectionType } from '@/types';
-import { HOUSEHOLD_ACCOUNT_LABELS, HOUSEHOLD_ASSET_KIND_LABELS, HOUSEHOLD_AUTO_DEBIT_LABELS, HOUSEHOLD_PAYER_LABELS, holdingAccountAssetLabel } from '@/constants/householdConfig';
+import { HOLDING_BUCKET_LABELS, HOLDING_BUCKET_STYLES, HOUSEHOLD_ACCOUNT_LABELS, HOUSEHOLD_ASSET_KIND_LABELS, HOUSEHOLD_AUTO_DEBIT_LABELS, HOUSEHOLD_PAYER_LABELS, holdingAccountAssetLabel } from '@/constants/householdConfig';
 import { formatAmount, formatAmountAsDeduction } from '@/utils/expenseFormat';
 import { isSameHouseholdMeta, readHouseholdCache, writeHouseholdCache } from '@/utils/householdCache';
 import { groupByFirstOccurrence, rankByFirstOccurrence } from '@/utils/groupByFirstOccurrence';
@@ -35,7 +35,7 @@ import { todayString } from '@/utils/weightDate';
 
 interface HouseholdBudgetTabProps {
   showToast: (message: string, type?: Toast['type']) => void;
-  showConfirm: (message: string, onConfirm: () => void, isDestructive?: boolean) => void;
+  showConfirm: (message: string, onConfirm: () => void, isDestructive?: boolean, confirmLabel?: string) => void;
 }
 
 type ItemFormState = { mode: 'new'; sectionType: HouseholdSectionType } | HouseholdBudgetItem;
@@ -154,7 +154,7 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
       label: holdingAccountAssetLabel(HOUSEHOLD_PAYER_LABELS[g.owner]),
       amount: g.totals.accountTotal,
       payer: g.owner,
-      vendor: [...new Set([...g.stocks, ...g.cash].map((h) => h.broker).filter((b): b is string => !!b))].join(', ') || undefined,
+      vendor: [...new Set([...g.buckets.flatMap((b) => b.stocks), ...g.cash].map((h) => h.broker).filter((b): b is string => !!b))].join(', ') || undefined,
       isAuto: true,
     }));
 
@@ -275,11 +275,23 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
   };
 
   // 시세 자동 갱신 종목 중 마지막 갱신 후 24시간 이상 지난 것만 종목마다 순서대로 갱신하면서 진행률(3/9)을 보여줌.
-  // 실패한 종목은 갱신 시각이 안 바뀌어서 다음에 누르면 자동으로 다시 대상이 됨
-  const handleRefreshPrices = async () => {
-    const targets = holdings.filter((h) => isRefreshDue(h, Date.now()));
-    if (targets.length === 0) return;
+  // 실패한 종목은 갱신 시각이 안 바뀌어서 다음에 누르면 자동으로 다시 대상이 됨.
+  // 대상이 하나도 없으면(전부 24시간 안에 갱신됨) 확인 창을 띄우고, 확인하면 이번 한 번은 자동 갱신 종목 전체를 갱신
+  const handleRefreshPrices = () => {
+    const due = holdings.filter((h) => isRefreshDue(h, Date.now()));
+    if (due.length > 0) {
+      void runRefresh(due);
+      return;
+    }
+    const tracked = holdings.filter((h) => h.kind === 'STOCK' && isPriceTracked(h));
+    if (tracked.length === 0) {
+      showToast('시세 자동 갱신이 설정된 종목이 없어요', 'info');
+      return;
+    }
+    showConfirm('모든 종목이 24시간 안에 갱신됐어요.\n그래도 다시 갱신할까요?', () => void runRefresh(tracked), false, '갱신');
+  };
 
+  const runRefresh = async (targets: HouseholdHolding[]) => {
     setRefreshProgress({ done: 0, total: targets.length });
     const failedNames: string[] = [];
     let fxRate: number | undefined;
@@ -472,8 +484,10 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
           <span className="flex items-center gap-1.5">
             <button
               onClick={handleRefreshPrices}
-              disabled={refreshProgress !== null || refreshDueCount === 0}
-              className="px-2.5 py-1 rounded-lg bg-blue-500 text-white text-[11px] font-medium whitespace-nowrap hover:bg-blue-600 disabled:opacity-50 transition-colors"
+              disabled={refreshProgress !== null}
+              className={`px-2.5 py-1 rounded-lg text-white text-[11px] font-medium whitespace-nowrap disabled:opacity-50 transition-colors ${
+                refreshDueCount > 0 ? 'bg-blue-500 hover:bg-blue-600' : 'bg-blue-300 hover:bg-blue-400'
+              }`}
             >
               {refreshProgress
                 ? `갱신 중 ${refreshProgress.done}/${refreshProgress.total}`
@@ -526,7 +540,7 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
                 <Td colSpan={7}></Td>
               </tr>,
               // 투자 소계는 계좌 총액 바로 아래(종목들 위)에 둠 — 계좌 총액을 보고 바로 투자 성적(원금/평가/손익/수익률)을 읽도록
-              ...(group.stocks.length > 0
+              ...(group.buckets.length > 0
                 ? [
                     <tr key={`${group.owner}-stock-subtotal`} className="bg-gray-50 text-gray-500">
                       <Td className="pl-4">└ 투자 소계</Td>
@@ -538,7 +552,19 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
                     </tr>,
                   ]
                 : []),
-              ...group.stocks.map((stock) => {
+              // 시장별 묶음 — 소계 줄(진한 색 띠 + 연한 배경) 아래에 그 묶음 종목들(옅은 색 띠)
+              ...group.buckets.flatMap((bucket) => {
+                const style = HOLDING_BUCKET_STYLES[bucket.bucket];
+                return [
+                  <tr key={`${group.owner}-${bucket.bucket}-subtotal`} className={`font-medium ${style.header}`}>
+                    <Td className={`${style.text} ${style.headerEdge}`}>{HOLDING_BUCKET_LABELS[bucket.bucket]} 소계</Td>
+                    <Td className={`text-right ${style.text}`}>{formatAmount(bucket.totals.principal)}</Td>
+                    <Td className={`text-right ${style.text}`}>{formatAmount(bucket.totals.stockEvaluation)}</Td>
+                    <Td className={`text-right ${profitColorClass(bucket.totals.profit)}`}>{formatSignedAmount(bucket.totals.profit)}</Td>
+                    <Td className={`text-right ${profitColorClass(bucket.totals.profit)}`}>{formatRatePercent(bucket.totals.ratePercent)}</Td>
+                    <Td colSpan={5}></Td>
+                  </tr>,
+                ...bucket.stocks.map((stock) => {
                 const profit = stockProfit(stock);
                 const days = holdingDays(stock.purchaseDate, today);
                 return (
@@ -563,8 +589,11 @@ export default function HouseholdBudgetTab({ showToast, showConfirm }: Household
                     ]}
                     memo={stock.memo}
                     onClick={() => setHoldingForm(stock)}
+                    firstCellClassName={`pl-3 ${HOLDING_BUCKET_STYLES[bucket.bucket].itemEdge}`}
                   />
                 );
+              })
+                ];
               }),
               ...group.cash.map((cash) => (
                 <ItemRow
@@ -773,9 +802,12 @@ function ItemRow({
   memo,
   onClick,
   rowClassName = '',
+  firstCellClassName = '',
 }: {
   cells: React.ReactNode[];
   memo?: string;
+  // 첫 칸(종목명)에만 붙는 클래스 — 투자 현황 표의 시장 묶음 색 띠
+  firstCellClassName?: string;
   // 없으면 클릭할 수 없는 줄(자산 현황의 투자 현황 자동 합산 줄)
   onClick?: () => void;
   rowClassName?: string;
@@ -783,7 +815,7 @@ function ItemRow({
   return (
     <tr onClick={onClick} className={`${onClick ? 'cursor-pointer hover:bg-gray-50 transition-colors' : ''} ${rowClassName}`}>
       {cells.map((cell, i) => (
-        <Td key={i}>{cell}</Td>
+        <Td key={i} className={i === 0 ? firstCellClassName : ''}>{cell}</Td>
       ))}
       <Td>{memo || ''}</Td>
     </tr>

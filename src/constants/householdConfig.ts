@@ -68,17 +68,33 @@ export function holdingAccountAssetLabel(ownerLabel: string): string {
   return `${ownerLabel} 증권 계좌`;
 }
 
-// 시세 자동 갱신 시장 — 코드 입력 예시는 폼 placeholder용(백엔드가 시장별로 Yahoo/업비트/네이버 티커로 변환)
+// 시세 자동 갱신 시장 — 코드 입력 예시는 폼 placeholder용(백엔드가 시장별로 네이버/Yahoo/업비트 조회로 변환)
 export const HOUSEHOLD_HOLDING_MARKET_LABELS: Record<HouseholdHoldingMarket, string> = {
-  KOSPI: '코스피',
-  KOSDAQ: '코스닥',
+  KR: '국내',
   US: '미국',
   CRYPTO: '코인',
 };
-export const HOUSEHOLD_HOLDING_MARKETS: HouseholdHoldingMarket[] = ['KOSPI', 'KOSDAQ', 'US', 'CRYPTO'];
+export const HOUSEHOLD_HOLDING_MARKETS: HouseholdHoldingMarket[] = ['KR', 'US', 'CRYPTO'];
 export const HOUSEHOLD_HOLDING_SYMBOL_EXAMPLES: Record<HouseholdHoldingMarket, string> = {
-  KOSPI: '예: 005930 (6자리 종목 코드)',
-  KOSDAQ: '예: 247540 (6자리 종목 코드)',
+  KR: '예: 005930 (6자리 종목 코드, 코스피/코스닥 공통)',
   US: '예: CPNG (티커)',
   CRYPTO: '예: BTC, ETH, XRP',
+};
+
+// 투자 현황 표의 종목 묶음 — 시장(market)이 곧 묶음이고, 시세 자동 갱신이 설정 안 된 종목은 MANUAL로 맨 뒤에 모음.
+// 묶음마다 소계 줄 + 종목 줄에 같은 계열 색 띠를 붙여서 어느 묶음 소속인지 가로 스크롤해도 왼쪽 끝에서 바로 보이게 함.
+// 색은 손익 색(빨강/파랑)과 겹치지 않는 보라/청록/주황/회색 — Tailwind가 클래스를 정적으로 찾으므로 문자열을 그대로 적을 것
+export type HoldingBucket = HouseholdHoldingMarket | 'MANUAL';
+export const HOLDING_BUCKET_ORDER: HoldingBucket[] = ['KR', 'US', 'CRYPTO', 'MANUAL'];
+export const HOLDING_BUCKET_LABELS: Record<HoldingBucket, string> = {
+  KR: '국내주식',
+  US: '미국주식',
+  CRYPTO: '코인',
+  MANUAL: '직접 입력',
+};
+export const HOLDING_BUCKET_STYLES: Record<HoldingBucket, { header: string; text: string; headerEdge: string; itemEdge: string }> = {
+  KR: { header: 'bg-violet-100', text: 'text-violet-900', headerEdge: 'border-l-4 border-violet-600', itemEdge: 'border-l-4 border-violet-300' },
+  US: { header: 'bg-teal-100', text: 'text-teal-900', headerEdge: 'border-l-4 border-teal-600', itemEdge: 'border-l-4 border-teal-300' },
+  CRYPTO: { header: 'bg-amber-100', text: 'text-amber-900', headerEdge: 'border-l-4 border-amber-600', itemEdge: 'border-l-4 border-amber-300' },
+  MANUAL: { header: 'bg-gray-100', text: 'text-gray-800', headerEdge: 'border-l-4 border-gray-500', itemEdge: 'border-l-4 border-gray-300' },
 };

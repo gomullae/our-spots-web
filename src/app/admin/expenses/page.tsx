@@ -27,9 +27,10 @@ export default function ExpenseAdminPage() {
     message: string;
     onConfirm: () => void;
     isDestructive?: boolean;
+    confirmLabel?: string;
   } | null>(null);
-  const showConfirm = (message: string, onConfirm: () => void, isDestructive?: boolean) => {
-    setConfirmState({ message, onConfirm, isDestructive });
+  const showConfirm = (message: string, onConfirm: () => void, isDestructive?: boolean, confirmLabel?: string) => {
+    setConfirmState({ message, onConfirm, isDestructive, confirmLabel });
   };
 
   const [tab, setTab] = useState<Tab>('calendar');
@@ -60,6 +61,7 @@ export default function ExpenseAdminPage() {
         <ConfirmModal
           message={confirmState.message}
           isDestructive={confirmState.isDestructive}
+          confirmLabel={confirmState.confirmLabel}
           onConfirm={() => { confirmState.onConfirm(); setConfirmState(null); }}
           onCancel={() => setConfirmState(null)}
         />

@@ -1,4 +1,5 @@
-import { HouseholdHolding, HouseholdHoldingMarket, HouseholdPayer } from '@/types';
+import { HOLDING_BUCKET_ORDER, HoldingBucket } from '@/constants/householdConfig';
+import { HouseholdHolding, HouseholdPayer } from '@/types';
 import { parseDateString } from '@/utils/weightDate';
 
 // 투자 현황(household_holdings) 계산 모음 — 손익/수익률/보유일은 DB에 저장하지 않고 매번 여기서 계산.
@@ -12,9 +13,16 @@ const OWNERS: HouseholdPayer[] = ['JINWOO', 'CHOYOUNG'];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+// 대상자 안에서 시장별로 묶은 종목 — 소계(totals)는 그 묶음 종목만의 투자원금/평가금액/손익/수익률
+export interface HoldingBucketGroup {
+  bucket: HoldingBucket;
+  stocks: HouseholdHolding[];
+  totals: HoldingTotals;
+}
+
 export interface OwnerHoldingGroup {
   owner: HouseholdPayer;
-  stocks: HouseholdHolding[];
+  buckets: HoldingBucketGroup[];
   cash: HouseholdHolding[];
   totals: HoldingTotals;
 }
@@ -54,23 +62,30 @@ function totalsOf(stocks: HouseholdHolding[], cash: HouseholdHolding[]): Holding
   return { principal, stockEvaluation, cashTotal, accountTotal: stockEvaluation + cashTotal, profit, ratePercent: ratePercent(profit, principal) };
 }
 
-// 종목 표시 순서 — 시장별로 코스피 → 코스닥 → 미국 → 코인 순, 시세 자동 갱신 미설정(수동) 종목은 맨 뒤
-const MARKET_ORDER: Record<HouseholdHoldingMarket, number> = { KOSPI: 0, KOSDAQ: 1, US: 2, CRYPTO: 3 };
-const marketRank = (h: HouseholdHolding) => (h.market ? MARKET_ORDER[h.market] : Object.keys(MARKET_ORDER).length);
+// 종목이 속한 묶음 — 시장이 없으면 직접 입력, 미국/코인 외의 값은 전부 국내로 봄. 코스피/코스닥 통합(2026-12-16) 전에 저장된
+// `KOSPI`/`KOSDAQ` 값이 DB에 남아 있는 동안에도(SQL 마이그레이션과 배포 사이) 종목이 묶음에서 빠져 합계와 어긋나지 않게 하려는 방어
+function bucketOf(holding: HouseholdHolding): HoldingBucket {
+  if (!holding.market) return 'MANUAL';
+  if (holding.market === 'US' || holding.market === 'CRYPTO') return holding.market;
+  return 'KR';
+}
 
-// 대상자(진우 → 초영 순)별로 묶음 — 종목은 시장 순(코스피/코스닥/미국/코인/수동) 안에서 투자원금(매입금액) 큰 순(미설정 종목 묶음도 동일),
-// 보유한 게 하나도 없는 대상자는 아예 안 나옴
+// 대상자(진우 → 초영 순)별로 묶고, 그 안에서 시장 묶음(국내 → 미국 → 코인 → 직접 입력)으로 한 번 더 묶음 —
+// 묶음 안 종목은 투자원금(매입금액) 큰 순, 보유한 게 하나도 없는 대상자와 비어 있는 묶음은 아예 안 나옴
 export function groupHoldingsByOwner(holdings: HouseholdHolding[]): OwnerHoldingGroup[] {
   return OWNERS.flatMap((owner) => {
     const mine = holdings.filter((h) => h.owner === owner);
-    const stocks = mine
-      .filter((h) => h.kind === 'STOCK')
-      .sort(
-        (a, b) => marketRank(a) - marketRank(b) || (b.principal ?? 0) - (a.principal ?? 0) || b.evaluation - a.evaluation || a.id - b.id
-      );
+    const stocks = mine.filter((h) => h.kind === 'STOCK');
     const cash = mine.filter((h) => h.kind === 'CASH').sort((a, b) => b.evaluation - a.evaluation || a.id - b.id);
     if (stocks.length === 0 && cash.length === 0) return [];
-    return [{ owner, stocks, cash, totals: totalsOf(stocks, cash) }];
+
+    const buckets = HOLDING_BUCKET_ORDER.flatMap((bucket) => {
+      const inBucket = stocks
+        .filter((h) => bucketOf(h) === bucket)
+        .sort((a, b) => (b.principal ?? 0) - (a.principal ?? 0) || b.evaluation - a.evaluation || a.id - b.id);
+      return inBucket.length > 0 ? [{ bucket, stocks: inBucket, totals: totalsOf(inBucket, []) }] : [];
+    });
+    return [{ owner, buckets, cash, totals: totalsOf(stocks, cash) }];
   });
 }
 
