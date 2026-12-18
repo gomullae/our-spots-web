@@ -19,6 +19,7 @@ const ACTION_LABELS: Record<HouseholdHistoryAction, string> = {
   UPDATE: '수정',
   DELETE: '삭제',
   RESTORE: '복구',
+  REFRESH: '시세 갱신',
 };
 
 const ACTION_COLORS: Record<HouseholdHistoryAction, string> = {
@@ -26,6 +27,7 @@ const ACTION_COLORS: Record<HouseholdHistoryAction, string> = {
   UPDATE: 'bg-amber-50 text-amber-600',
   DELETE: 'bg-red-50 text-red-600',
   RESTORE: 'bg-green-50 text-green-600',
+  REFRESH: 'bg-sky-50 text-sky-600',
 };
 
 function formatDateTime(dateStr: string) {
@@ -89,6 +91,10 @@ export default function HouseholdHistoryModal({ kind, id, label, onClose }: Hous
         </div>
 
         <div className="p-4">
+          {/* 투자 종목은 시세 갱신 이력이 계속 쌓여서 서버가 최근 10개만 내려주고, 시세 갱신은 같은 날 마지막 값 하나만 남기며 6개월이 지난 이력은 지움 */}
+          {kind === 'holding' && !isLoading && !error && entries.length > 0 && (
+            <p className="text-[11px] text-gray-400 mb-3">최근 10개만 보여줘요. 시세 갱신은 하루 마지막 값만 남고 6개월이 지난 이력은 지워져요.</p>
+          )}
           {isLoading ? (
             <p className="text-sm text-gray-400 text-center py-6">불러오는 중...</p>
           ) : error ? (

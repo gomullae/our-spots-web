@@ -211,7 +211,8 @@ export type HouseholdAssetKind = 'ASSET' | 'LIABILITY';
 export type HouseholdPayer = 'JINWOO' | 'CHOYOUNG' | 'FAMILY';
 export type HouseholdAccount = 'UTILITY_ACCOUNT' | 'JINWOO_ACCOUNT' | 'LIVING_ACCOUNT' | 'OTHER';
 export type HouseholdAutoDebitSource = 'SHINHAN_BANK' | 'WOORI_BANK' | 'KB_BANK' | 'CHOYOUNG_ACCOUNT' | 'HYUNDAI_CARD' | 'KB_CARD' | 'OTHER';
-export type HouseholdHistoryAction = 'CREATE' | 'UPDATE' | 'DELETE' | 'RESTORE';
+// REFRESH: 투자 종목 시세 갱신으로 평가금액만 바뀐 이력(투자 현황 이력 전용)
+export type HouseholdHistoryAction = 'CREATE' | 'UPDATE' | 'DELETE' | 'RESTORE' | 'REFRESH';
 
 export interface HouseholdIncome {
   id: number;
